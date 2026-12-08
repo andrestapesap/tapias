@@ -1,0 +1,458 @@
+---
+title: "Análisis de conglomerados y técnicas de agrupamiento"
+subtitle: "Brechas de acceso a servicios y condiciones sociales de los municipios – Sesión 8"
+author: 
+  - name: Andres Tapias<br>Gonzalo Sanchez<br>Leidy Cortes<br>Elder Nuñes
+    affiliation: "Escuela Superior de Administración Pública - ESAP"
+    affiliation-url: "https://www.esap.edu.co/"
+date: today
+lang: es
+title-block-banner: "#98b6ed"
+
+format:
+  html:
+    page-layout: full
+    fontsize: 14pt
+    toc: true
+    toc-depth: 3
+    toc-location: right
+    number-sections: true
+    code-fold: true
+    code-summary: "Ver código"
+    theme: dark
+    highlight-style: monokai
+    html-math-method: katex
+    smooth-scroll: true
+    link-external-newwindow: true
+    code-overflow: scroll
+    favicon: favicon.ico
+    css: estilos.css
+    
+editor: visual
+
+knitr:
+  opts_chunk:
+    message: false
+    warning: false
+    fig.align: center
+    fig.width: 6
+    fig.height: 6
+    out.width: "70%"
+---
+
+```{=html}
+<div style="position:absolute; top:10px; right:10px;">
+<img src="Logo_Esap.png" width="170">
+</div>
+```
+
+```{=html}
+<style>
+:not(pre) > code:not(.sourceCode) {
+  color: #003366 !important;
+  background-color: #e8edf5 !important;
+  font-weight: 500;
+  border-radius: 4px;
+  padding: 2px 5px;
+}
+</style>
+```
+
+# Introducción
+
+La gestión territorial exige reconocer que los municipios presentan necesidades diversas. Este ejercicio utiliza el análisis de conglomerados para estudiar conjuntamente las privaciones sociales, las coberturas de educación y acueducto y las dificultades del mercado laboral. Se utiliza la base simulada del profesor Dagoberto Salgado Horta y se desarrollan las actividades 1, 2 y 5 de su módulo. El propósito es identificar perfiles útiles para orientar diagnósticos, sin atribuirles validez oficial ni relaciones de causa y efecto.
+
+# Actividad 1. Comprensión conceptual
+
+## ¿Qué es el análisis de conglomerados?
+
+Es una técnica exploratoria que organiza las observaciones en conjuntos según su semejanza en determinadas variables. Busca que los integrantes de cada conjunto sean relativamente parecidos y que existan diferencias entre conjuntos. Por ejemplo, una gobernación puede identificar municipios con brechas de servicios comparables sin establecer previamente categorías de desarrollo.
+
+## ¿Cuál es la diferencia entre aprendizaje supervisado y no supervisado?
+
+El aprendizaje supervisado utiliza una variable respuesta conocida para entrenar un modelo que explique o prediga resultados. En cambio, el aprendizaje no supervisado trabaja con las características observadas sin disponer de una respuesta o etiqueta previa. Su finalidad consiste en descubrir estructuras, como sucede en la agrupación de territorios.
+
+## ¿Por qué es importante estandarizar las variables antes de aplicar k-means?
+
+K-means utiliza distancias para formar los grupos. Incluso cuando las variables están expresadas en porcentajes, sus dispersiones pueden ser diferentes. Si una variable presenta mayor variabilidad numérica, podría tener un peso desproporcionado en las distancias. Al centrar cada indicador en su media y dividirlo por su desviación estándar, se obtiene una escala comparable.
+
+## ¿Qué representa el centroide de un conglomerado?
+
+Es un vector que reúne las medias de las variables de las observaciones asignadas a un grupo. Resume su posición en el espacio de características y sirve como referencia para calcular distancias. No necesariamente representa a un municipio específico.
+
+## ¿En qué consiste el método del codo?
+
+Consiste en comparar la suma de cuadrados dentro de los conglomerados para diferentes valores de K. Se observa dónde la reducción de la variabilidad interna comienza a hacerse menos pronunciada. Ese cambio en la pendiente orienta la elección de una cantidad de grupos que no fragmente innecesariamente la información.
+
+## ¿Cómo se interpreta el coeficiente de silueta?
+
+La silueta compara la distancia promedio de una observación a las demás de su grupo con la distancia promedio al grupo alternativo más cercano. Un valor próximo a uno indica una asignación relativamente clara; uno cercano a cero señala que la observación está entre grupos y uno negativo sugiere que podría encajar mejor en otro conglomerado. Su promedio permite comparar particiones.
+
+## ¿Qué información proporciona un dendrograma?
+
+Muestra en forma de árbol cómo se fusionan sucesivamente las observaciones o grupos. La altura de las uniones indica la disimilitud de acuerdo con el criterio de enlace. Al cortar el árbol a determinada altura se pueden explorar diferentes particiones de los datos.
+
+## ¿Cuál es la diferencia entre k-means y DBSCAN?
+
+K-means requiere fijar K antes del ajuste y distribuye las observaciones alrededor de centroides. DBSCAN utiliza la densidad local, definida mediante los parámetros `eps` y `minPts`, y no exige un número inicial de grupos. Además, puede reconocer observaciones aisladas como ruido en lugar de asignarlas obligatoriamente a un grupo.
+
+## ¿Por qué los resultados del agrupamiento no deben interpretarse como relaciones causales?
+
+La pertenencia al mismo conglomerado expresa semejanza en las variables utilizadas, no una relación causal. Si varios municipios presentan simultáneamente baja cobertura de agua y alta pobreza, no se demuestra que una condición produzca la otra. Para establecer causalidad se requieren información adicional y métodos apropiados para descartar explicaciones alternativas.
+
+# Actividad 2. Agrupamiento de municipios
+
+## Preparación de los datos
+
+Se conserva el procedimiento original de simulación y la semilla del docente. Los nombres de los 60 municipios son ficticios; el perfil auxiliar se utiliza únicamente para generar las observaciones.
+
+```{r}
+#| label: paquetes
+# Ejecutar en la consola si faltan paquetes:
+# install.packages(c("dplyr", "tibble", "tidyr", "cluster", "knitr"))
+library(dplyr)
+library(tibble)
+library(tidyr)
+library(cluster)
+library(knitr)
+```
+
+```{r}
+#| label: base-docente
+set.seed(2026)
+
+n_por_grupo <- 20
+
+perfil <- rep(1:3, each = n_por_grupo)
+
+datos_municipios <- tibble(
+  municipio = paste("Municipio", sprintf("%02d", 1:60)),
+  pobreza = case_when(
+    perfil == 1 ~ rnorm(60, 45, 5),
+    perfil == 2 ~ rnorm(60, 25, 4),
+    perfil == 3 ~ rnorm(60, 12, 3)
+  ),
+  cobertura_educativa = case_when(
+    perfil == 1 ~ rnorm(60, 65, 6),
+    perfil == 2 ~ rnorm(60, 78, 5),
+    perfil == 3 ~ rnorm(60, 92, 3)
+  ),
+  cobertura_acueducto = case_when(
+    perfil == 1 ~ rnorm(60, 48, 8),
+    perfil == 2 ~ rnorm(60, 72, 6),
+    perfil == 3 ~ rnorm(60, 94, 3)
+  ),
+  desempleo = case_when(
+    perfil == 1 ~ rnorm(60, 16, 2),
+    perfil == 2 ~ rnorm(60, 11, 2),
+    perfil == 3 ~ rnorm(60, 7, 1.5)
+  ),
+  inversion_social = case_when(
+    perfil == 1 ~ rnorm(60, 450, 55),
+    perfil == 2 ~ rnorm(60, 700, 65),
+    perfil == 3 ~ rnorm(60, 1000, 90)
+  )
+) %>%
+  mutate(
+    across(
+      c(pobreza, cobertura_educativa, cobertura_acueducto, desempleo),
+      ~ pmin(pmax(.x, 0), 100)
+    ),
+    inversion_social = pmax(inversion_social, 50)
+  )
+
+head(datos_municipios)
+```
+
+## Exploración inicial
+
+```{r}
+#| label: exploracion
+summary(datos_municipios)
+colSums(is.na(datos_municipios))
+```
+
+```{r}
+#| label: dispersion
+#| fig-width: 8
+#| fig-height: 4.5
+# Gráfico de R base: evita dependencias de ggplot2 y S7.
+paleta_pobreza <- colorRampPalette(c("#167D9A", "#B65C25"))(100)
+rango_pobreza <- range(datos_municipios$pobreza)
+indice_color <- 1L + as.integer(99 * (datos_municipios$pobreza - rango_pobreza[1]) /
+                                  diff(rango_pobreza))
+plot(datos_municipios$cobertura_educativa,
+     datos_municipios$cobertura_acueducto,
+     pch = 19, cex = 1.15, col = paleta_pobreza[indice_color],
+     main = "Coberturas educativa y de acueducto",
+     xlab = "Cobertura educativa (%)", ylab = "Cobertura de acueducto (%)")
+marcas <- seq(1, 100, length.out = 5)
+legend("topleft", title = "Pobreza (%)",
+       legend = sprintf("%.1f", seq(rango_pobreza[1], rango_pobreza[2], length.out = 5)),
+       col = paleta_pobreza[round(marcas)], pch = 19, bty = "n", cex = 0.8)
+```
+
+La visualización relaciona dos dimensiones de acceso a servicios y permite observar su distribución junto con la pobreza. La relación es exploratoria y no implica causalidad.
+
+## Punto 1. Selección de indicadores
+
+| Indicador | Unidad | Justificación |
+|----|----|----|
+| Pobreza multidimensional | \% | Aproxima las privaciones de la población. |
+| Cobertura educativa | \% | Permite evaluar el alcance del servicio educativo. |
+| Cobertura de acueducto | \% | Identifica brechas en el acceso al agua. |
+| Desempleo | \% | Describe dificultades de acceso al empleo. |
+
+Se priorizan indicadores de condiciones sociales y acceso a servicios. La inversión social se conserva en la base original, pero se excluye del ajuste para concentrar la clasificación en las condiciones observadas y no en los recursos invertidos. Esta decisión limita las conclusiones sobre financiación pública.
+
+```{r}
+#| label: indicadores
+variables <- datos_municipios %>%
+  select(pobreza, cobertura_educativa, cobertura_acueducto, desempleo)
+stopifnot(!anyNA(variables))
+head(variables)
+```
+
+## Punto 2. Estandarización
+
+```{r}
+#| label: escala
+datos_escalados <- scale(variables)
+head(datos_escalados)
+kable(tibble(Indicador = colnames(datos_escalados),
+             Media = colMeans(datos_escalados),
+             Desviacion = apply(datos_escalados, 2, sd)),
+      digits = 6, caption = "Verificación de la estandarización")
+```
+
+Aunque los cuatro indicadores se expresan en porcentajes, sus dispersiones difieren. La transformación Z evita que la variable más dispersa domine por su escala. Las medias resultantes son aproximadamente cero y las desviaciones estándar son uno.
+
+## Punto 3. Método del codo (K de 1 a 10)
+
+```{r}
+#| label: codo
+#| fig-width: 8
+#| fig-height: 4.5
+set.seed(123)
+modelos <- lapply(1:10, function(k) {
+  kmeans(datos_escalados, centers = k, nstart = 50, iter.max = 100)
+})
+criterios <- tibble(K = 1:10,
+                    WSS = vapply(modelos, function(m) m$tot.withinss, numeric(1)))
+plot(criterios$K, criterios$WSS, type = "b", pch = 19,
+     col = "#226F85", lwd = 2, xaxt = "n",
+     main = "Método del codo", xlab = "Número de conglomerados (K)",
+     ylab = "Suma de cuadrados interna (WSS)")
+axis(1, at = 1:10)
+```
+
+Aumentar el número de grupos reduce el WSS. La utilidad del gráfico radica en identificar cuándo añadir otro grupo produce una mejora menor frente a las reducciones anteriores.
+
+## Punto 4. Método de la silueta
+
+```{r}
+#| label: silueta
+#| fig-width: 8
+#| fig-height: 4.5
+distancias <- dist(datos_escalados, method = "euclidean")
+criterios$Silueta <- c(NA_real_, vapply(2:10, function(k) {
+  mean(cluster::silhouette(modelos[[k]]$cluster, distancias)[, "sil_width"])
+}, numeric(1)))
+k_elegido <- criterios$K[which.max(criterios$Silueta)]
+plot(criterios$K[-1], criterios$Silueta[-1], type = "b", pch = 19,
+     col = "#B65C25", lwd = 2, xaxt = "n",
+     main = "Silueta promedio por número de grupos",
+     xlab = "Número de conglomerados (K)", ylab = "Silueta promedio")
+axis(1, at = 2:10)
+abline(v = k_elegido, col = "#226F85", lty = 2)
+points(k_elegido, criterios$Silueta[k_elegido], pch = 19,
+       col = "#226F85", cex = 1.6)
+```
+
+Se evalúan las soluciones entre dos y diez grupos, porque la silueta requiere al menos dos conglomerados para establecer la comparación.
+
+## Punto 5. Justificación del número de conglomerados
+
+```{r}
+#| label: criterios
+criterios <- criterios %>%
+  mutate(Reduccion = 100 * (lag(WSS) - WSS) / lag(WSS))
+kable(criterios, digits = 3,
+      col.names = c("K", "WSS", "Silueta", "Reducción WSS (%)"),
+      caption = "Comparación de criterios para seleccionar K")
+```
+
+La solución elegida es K = `r k_elegido`, que obtiene la mayor silueta promedio entre las alternativas evaluadas (`r sprintf("%.3f", max(criterios$Silueta, na.rm = TRUE))`). Al pasar de `r k_elegido-1` a `r k_elegido` grupos, el WSS disminuye `r sprintf("%.2f", criterios$Reduccion[k_elegido])` %. `r if(k_elegido < 10) sprintf("Al incorporar un grupo adicional, disminuye %.2f %% respecto a la solución seleccionada.", criterios$Reduccion[k_elegido+1]) else "La solución está en el límite superior del intervalo evaluado, por lo que sería pertinente ampliar el intervalo en un estudio real."` Se emplea el codo como criterio complementario y se prioriza la silueta como regla reproducible. Esta elección es exploratoria y debe contrastarse con la utilidad de los perfiles.
+
+## Punto 6. Entrenamiento del modelo k-means
+
+```{r}
+#| label: modelo
+# Se conserva el mejor modelo entre 50 inicializaciones del K elegido.
+modelo_kmeans <- modelos[[k_elegido]]
+modelo_kmeans
+```
+
+Cada ajuste se realizó con 50 inicializaciones aleatorias (`nstart = 50`) y un máximo de 100 iteraciones (`iter.max = 100`), cumpliendo el mínimo de 30 inicializaciones solicitado. La proporción de suma de cuadrados entre conglomerados respecto del total es `r sprintf("%.2f", 100 * modelo_kmeans$betweenss / modelo_kmeans$totss)` %. Esta medida resume la separación interna del ajuste, no su capacidad predictiva ni una validación externa.
+
+## Punto 7. Identificar los municipios de cada grupo
+
+```{r}
+#| label: asignaciones
+datos_clasificados <- datos_municipios %>%
+  mutate(conglomerado = factor(modelo_kmeans$cluster))
+listado <- datos_clasificados %>%
+  arrange(conglomerado, municipio) %>%
+  group_by(conglomerado) %>%
+  summarise(Cantidad = n(), Municipios = paste(municipio, collapse = ", "),
+            .groups = "drop")
+kable(listado, caption = "Listado de municipios por conglomerado")
+```
+
+```{r}
+#| label: visualizacion
+#| fig-width: 8
+#| fig-height: 5
+# Proyección ACP únicamente para visualizar los grupos en dos dimensiones.
+proyeccion <- prcomp(datos_escalados, center = FALSE, scale. = FALSE)
+coordenadas <- proyeccion$x[, 1:2, drop = FALSE]
+var_exp <- 100 * proyeccion$sdev^2 / sum(proyeccion$sdev^2)
+colores_grupos <- grDevices::hcl.colors(k_elegido, palette = "Dark 3")
+plot(coordenadas[, 1], coordenadas[, 2], pch = 19, cex = 1.2,
+     col = colores_grupos[modelo_kmeans$cluster],
+     main = "Agrupamiento municipal por condiciones sociales",
+     xlab = sprintf("Componente 1 (%.1f %%)", var_exp[1]),
+     ylab = sprintf("Componente 2 (%.1f %%)", var_exp[2]))
+legend("topright", legend = paste("Grupo", seq_len(k_elegido)),
+       col = colores_grupos, pch = 19, bty = "n", cex = 0.8)
+```
+
+La proyección bidimensional facilita la visualización, pero no reproduce exactamente todas las distancias en el espacio de cuatro indicadores. Los números de los grupos son identificadores y no rangos de bienestar.
+
+## Punto 8. Tabla de perfiles promedio
+
+```{r}
+#| label: perfiles
+perfil_conglomerados <- datos_clasificados %>%
+  group_by(conglomerado) %>%
+  summarise(municipios = n(), pobreza_media = mean(pobreza),
+            educacion_media = mean(cobertura_educativa),
+            acueducto_medio = mean(cobertura_acueducto),
+            desempleo_medio = mean(desempleo), .groups = "drop")
+kable(perfil_conglomerados, digits = 2,
+      col.names = c("Grupo", "Municipios", "Pobreza (%)", "Educación (%)",
+                    "Acueducto (%)", "Desempleo (%)"),
+      caption = "Promedios de los indicadores por conglomerado")
+```
+
+```{r}
+#| label: perfiles-grafico
+#| fig-width: 8
+#| fig-height: 5
+perfil_largo <- perfil_conglomerados %>%
+  select(-municipios) %>%
+  pivot_longer(-conglomerado, names_to = "indicador", values_to = "promedio") %>%
+  mutate(indicador = recode(indicador, pobreza_media = "Pobreza",
+                           educacion_media = "Educación", acueducto_medio = "Acueducto",
+                           desempleo_medio = "Desempleo"))
+op <- par(mfrow = c(2, 2), mar = c(4, 4, 2.8, 1))
+for (ind in unique(perfil_largo$indicador)) {
+  tabla_ind <- perfil_largo[perfil_largo$indicador == ind, ]
+  barplot(tabla_ind$promedio, names.arg = tabla_ind$conglomerado,
+          col = colores_grupos[as.integer(tabla_ind$conglomerado)],
+          main = ind, xlab = "Conglomerado", ylab = "Promedio (%)",
+          ylim = c(0, 100), border = NA)
+}
+par(op)
+```
+
+Cada panel permite comparar los conglomerados para un mismo indicador. En pobreza y desempleo los valores altos reflejan mayores dificultades; en las coberturas indican mayor alcance del servicio.
+
+## Punto 9. Interpretación de los conglomerados
+
+```{r}
+#| label: interpretacion
+#| results: asis
+ordenados <- perfil_conglomerados %>% arrange(acueducto_medio)
+comparar <- function(valor, referencia) {
+  if (abs(valor - referencia) < 1e-8) "igual al" else
+    if (valor > referencia) "superior al" else "inferior al"
+}
+for (i in seq_len(nrow(ordenados))) {
+  g <- ordenados[i, ]
+  etiqueta <- if (i == 1) "Menor cobertura de agua relativa" else
+    if (i == nrow(ordenados)) "Mayor cobertura de agua relativa" else
+      "Cobertura de agua intermedia"
+  cat(sprintf(paste0("**Conglomerado %s — %s.** Contiene %d municipios. ",
+    "La cobertura media de acueducto es %.2f %%, la educativa %.2f %%, ",
+    "la pobreza %.2f %% y el desempleo %.2f %%. ",
+    "Frente a los promedios generales, presenta cobertura de acueducto %s promedio, ",
+    "cobertura educativa %s promedio, pobreza %s promedio y desempleo %s promedio.\n\n"),
+    as.character(g$conglomerado), etiqueta, g$municipios,
+    g$acueducto_medio, g$educacion_media, g$pobreza_media, g$desempleo_medio,
+    comparar(g$acueducto_medio, mean(variables$cobertura_acueducto)),
+    comparar(g$educacion_media, mean(variables$cobertura_educativa)),
+    comparar(g$pobreza_media, mean(variables$pobreza)),
+    comparar(g$desempleo_medio, mean(variables$desempleo))))
+}
+```
+
+La descripción utiliza comparaciones relativas a la muestra. Las diferencias son resultado del procedimiento de clasificación y de la simulación, no diagnósticos oficiales ni pruebas de causalidad.
+
+### Evaluación complementaria de calidad interna
+
+```{r}
+#| label: silueta-final
+#| fig-width: 8
+#| fig-height: 4.5
+sil_final <- cluster::silhouette(modelo_kmeans$cluster, distancias)
+# Gráfico de silueta con funciones de R base.
+orden_sil <- order(sil_final[, "cluster"], -sil_final[, "sil_width"])
+anchos <- sil_final[orden_sil, "sil_width"]
+grupos_sil <- sil_final[orden_sil, "cluster"]
+barplot(anchos, col = colores_grupos[grupos_sil], border = NA,
+        main = "Silueta de la partición seleccionada",
+        xlab = "Municipios ordenados por conglomerado", ylab = "Ancho de silueta",
+        ylim = c(min(0, anchos), 1))
+abline(h = mean(anchos), lty = 2, lwd = 2)
+legend("topright", legend = paste("Grupo", seq_len(k_elegido)),
+       fill = colores_grupos, border = NA, bty = "n", cex = 0.8)
+```
+
+La silueta media final es `r sprintf("%.3f", mean(sil_final[, "sil_width"]))` y `r sum(sil_final[, "sil_width"] < 0)` observaciones tienen silueta negativa. El tamaño y la composición de los grupos deben examinarse junto con esta métrica.
+
+## Punto 10. Recomendación para la planeación territorial
+
+Se propone utilizar los conglomerados como una primera etapa del diagnóstico de brechas. El grupo `r as.character(ordenados$conglomerado[1])`, que tiene menor cobertura promedio de acueducto, debería ser estudiado con mayor detalle para identificar problemas de infraestructura, continuidad y calidad del servicio. El grupo con menor cobertura educativa (`r as.character(perfil_conglomerados$conglomerado[which.min(perfil_conglomerados$educacion_media)])`) requiere revisar condiciones de acceso y permanencia escolar; aquel con mayor desempleo (`r as.character(perfil_conglomerados$conglomerado[which.max(perfil_conglomerados$desempleo_medio)])`) puede orientar la identificación de necesidades de formación y empleo.
+
+Las acciones deben combinarse cuando los perfiles coincidan, evitando planes aislados por sector. Para municipios con indicadores relativamente favorables se sugiere mantener los servicios y revisar necesidades de comunidades específicas. En todo caso, las prioridades definitivas requieren datos oficiales, información de población afectada, participación ciudadana y criterios presupuestales, ya que la inversión social no formó parte del modelo y los datos son simulados.
+
+# Actividad 5. Reflexión sobre política pública
+
+Una gobernación clasifica municipios por pobreza, educación y acceso a servicios públicos y decide asignar recursos exclusivamente al conglomerado que presenta mayor pobreza promedio. Se analiza esta situación a continuación.
+
+## ¿Qué ventajas puede ofrecer el agrupamiento?
+
+Facilita una lectura conjunta de los indicadores territoriales y permite identificar municipios que podrían compartir necesidades. La administración puede aprovechar estos perfiles para coordinar programas regionales, orientar diagnósticos sectoriales y diseñar intervenciones diferenciadas en lugar de aplicar una estrategia uniforme a todo el departamento.
+
+## ¿Qué limitaciones presenta utilizar el promedio del grupo para asignar recursos?
+
+El promedio no revela la situación particular de cada territorio ni las diferencias entre sus zonas rurales y urbanas. Tampoco indica cuántas personas se encuentran afectadas o qué tan urgente es una intervención. Si se utiliza como criterio excluyente, se corre el riesgo de dejar sin atención necesidades graves que no coinciden con el perfil predominante del grupo.
+
+## ¿Podrían existir municipios con necesidades particulares dentro de otros conglomerados?
+
+Sí. Un municipio de pobreza promedio moderada podría tener veredas sin acueducto o dificultades severas de permanencia escolar. Su ubicación en un grupo con resultados generales más favorables no elimina esas carencias. Conviene establecer diagnósticos municipales y revisar las brechas internas antes de definir beneficiarios.
+
+## ¿Qué otros criterios deberían considerarse para asignar recursos públicos?
+
+Además de la pobreza, consideraría población afectada, acceso efectivo a servicios, gravedad de las brechas, dispersión territorial, capacidad institucional, disponibilidad presupuestal, costos de intervención y criterios legales aplicables. También incluiría la información de las comunidades y la capacidad de los proyectos para atender las necesidades identificadas.
+
+## ¿Cómo garantizaría transparencia y equidad en la decisión?
+
+Publicaría la metodología y las fuentes de información, explicaría cómo se seleccionan las variables y los grupos y establecería criterios de priorización conocidos por todos los municipios. Incorporaría mecanismos para revisar casos excepcionales, participación ciudadana y seguimiento de los resultados. De este modo, el agrupamiento sería un insumo técnico y no una barrera automática para acceder a los programas públicos.
+
+# Conclusiones
+
+El análisis de conglomerados permite reconocer perfiles municipales mediante indicadores de pobreza, educación, agua y empleo. Estandarizar las variables y evaluar diferentes números de grupos aporta una base metodológica para una clasificación exploratoria reproducible.
+
+Las similitudes identificadas pueden orientar intervenciones coordinadas en servicios públicos y bienestar social, pero deben contrastarse con información territorial real. Los promedios grupales no sustituyen la revisión de cada municipio ni justifican por sí solos una distribución excluyente de recursos. La planeación pública requiere combinar el análisis estadístico con criterios de equidad, transparencia y pertinencia social.
